@@ -18,6 +18,7 @@
 #include <dfu.h>
 #include <thor.h>
 #include <version.h>
+#include <vsprintf.h>
 
 #include <env_callback.h>
 
@@ -95,6 +96,16 @@ void g_dnl_set_product(const char *s)
 		g_dnl_string_defs[1].s = s;
 	else
 		g_dnl_string_defs[1].s = product;
+}
+
+void g_dnl_set_vendor_id(u16 id)
+{
+	device_desc.idVendor = cpu_to_le16(id);
+}
+
+void g_dnl_set_product_id(u16 id)
+{
+	device_desc.idProduct = cpu_to_le16(id);
 }
 
 static int g_dnl_unbind(struct usb_composite_dev *cdev)
@@ -212,6 +223,24 @@ static int on_serialno(const char *name, const char *value, enum env_op op,
 	return 0;
 }
 U_BOOT_ENV_CALLBACK(serialno, on_serialno);
+
+static int on_usb_gadget_vendor_id(const char *name, const char *value,
+				   enum env_op op, int flags)
+{
+	if (value)
+		g_dnl_set_vendor_id(simple_strtoul(value, NULL, 0));
+	return 0;
+}
+U_BOOT_ENV_CALLBACK(usb_gadget_vendor_id, on_usb_gadget_vendor_id);
+
+static int on_usb_gadget_product_id(const char *name, const char *value,
+				    enum env_op op, int flags)
+{
+	if (value)
+		g_dnl_set_product_id(simple_strtoul(value, NULL, 0));
+	return 0;
+}
+U_BOOT_ENV_CALLBACK(usb_gadget_product_id, on_usb_gadget_product_id);
 
 static int g_dnl_bind(struct usb_composite_dev *cdev)
 {
