@@ -1,13 +1,19 @@
-name: Build images
+name: Build davinci U-Boot
 
-on: [push]
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - codex/usb-debug
 
 jobs:
   build:
     strategy:
       fail-fast: false
       matrix:
-        device: [sm7150-google-sunfish, sm7150-xiaomi-davinci-samsung, sm7150-xiaomi-davinci-visionox, sm7150-xiaomi-surya-huaxing, sm7150-xiaomi-surya-tianma, sm7150-xiaomi-sweet, sm7150-xiaomi-toco, sm7150-xiaomi-tucana]
+        device:
+          - sm7150-xiaomi-davinci-samsung
+          - sm7150-xiaomi-davinci-visionox
 
     name: Build ${{ matrix.device }}
     runs-on: ubuntu-latest
@@ -21,7 +27,6 @@ jobs:
           sudo apt update
           sudo apt install -y --no-install-recommends gcc-aarch64-linux-gnu libgnutls28-dev
 
-      # mkbootimg in Ubuntu repos is broken, so use the forked C variant
       - name: Build mkbootimg
         run: |
           git clone https://github.com/osm0sis/mkbootimg
@@ -37,14 +42,20 @@ jobs:
         run: |
           make CROSS_COMPILE=aarch64-linux-gnu- O=.output -j$(nproc) CONFIG_DEFAULT_DEVICE_TREE=qcom/${{ matrix.device }}
 
-      - name: Assemble Android boot.img
+      - name: Assemble Android boot image
         run: |
-          gzip .output/u-boot-nodtb.bin -c > .output/u-boot-nodtb.bin.gz
+          gzip -c .output/u-boot-nodtb.bin > .output/u-boot-nodtb.bin.gz
           cat .output/u-boot-nodtb.bin.gz .output/dts/upstream/src/arm64/qcom/${{ matrix.device }}.dtb > .output/uboot-dtb
           ./mkbootimg/mkbootimg --base '0x0' --kernel_offset '0x00008000' --pagesize '4096' --kernel .output/uboot-dtb -o .output/u-boot.img
+
+      - name: Record checksum
+        run: |
+          sha256sum .output/u-boot.img | tee .output/u-boot.img.sha256
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: u-boot-${{ matrix.device }}.img
-          path: .output/u-boot.img
+          name: u-boot-${{ matrix.device }}
+          path: |
+            .output/u-boot.img
+            .output/u-boot.img.sha256
