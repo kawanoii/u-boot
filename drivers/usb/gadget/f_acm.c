@@ -517,16 +517,6 @@ static void __acm_tx(struct f_acm *f_acm)
 	} while (1);
 }
 
-static bool acm_connected(struct stdio_dev *dev)
-{
-	struct f_acm *f_acm = stdio_to_acm(dev);
-
-	/* give a chance to process udc irq */
-	dm_usb_gadget_handle_interrupts(f_acm->udc);
-
-	return f_acm->connected;
-}
-
 static int acm_add(struct usb_configuration *c)
 {
 	struct f_acm *f_acm;
@@ -644,18 +634,20 @@ static int acm_stdio_start(struct stdio_dev *dev)
 	if (ret)
 		return ret;
 
-	if (default_acm_function)
-		dev->priv = default_acm_function;
-	else
+	if (!default_acm_function) {
+		g_dnl_unregister();
+		g_dnl_clear_detach();
 		return -ENODEV;
-
-	while (!acm_connected(dev)) {
-		if (ctrlc())
-			return -ECANCELED;
-
-		schedule();
 	}
 
+	dev->priv = default_acm_function;
+
+	/*
+	 * Keep the gadget registered without waiting for a host.  A host can
+	 * attach later during the autoboot delay or while at the command
+	 * prompt, and blocking here would prevent unattended boot when no
+	 * serial terminal is open.
+	 */
 	return 0;
 }
 
