@@ -398,6 +398,23 @@ static int fastboot_add(struct usb_configuration *c)
 }
 DECLARE_GADGET_BIND_CALLBACK(usb_dnl_fastboot, fastboot_add);
 
+/*
+ * Keep the ACM console and fastboot protocol in one composite gadget.  This
+ * avoids tearing down and re-registering the DWC3 UDC when switching from the
+ * unattended serial console to fastboot.
+ */
+static int fastboot_acm_add(struct usb_configuration *c)
+{
+	int ret;
+
+	ret = fastboot_add(c);
+	if (ret)
+		return ret;
+
+	return acm_add(c);
+}
+DECLARE_GADGET_BIND_CALLBACK(usb_dnl_fastboot_acm, fastboot_acm_add);
+
 static int fastboot_tx_write(const char *buffer, unsigned int buffer_size)
 {
 	struct usb_request *in_req = fastboot_func->in_req;

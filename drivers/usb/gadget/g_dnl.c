@@ -194,6 +194,7 @@ __weak int g_dnl_board_usb_cable_connected(void)
 }
 
 static bool g_dnl_detach_request;
+static bool g_dnl_registered;
 
 bool g_dnl_detach(void)
 {
@@ -319,6 +320,9 @@ int g_dnl_register(const char *name)
 {
 	int ret;
 
+	if (g_dnl_registered)
+		return -EBUSY;
+
 	debug("%s: g_dnl_driver.name = %s\n", __func__, name);
 	g_dnl_driver.name = name;
 
@@ -327,10 +331,20 @@ int g_dnl_register(const char *name)
 		printf("%s: failed!, error: %d\n", __func__, ret);
 		return ret;
 	}
+	g_dnl_registered = true;
 	return 0;
 }
 
 void g_dnl_unregister(void)
 {
+	if (!g_dnl_registered)
+		return;
+
 	usb_composite_unregister(&g_dnl_driver);
+	g_dnl_registered = false;
+}
+
+bool g_dnl_is_registered(void)
+{
+	return g_dnl_registered;
 }

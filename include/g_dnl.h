@@ -37,6 +37,8 @@ int g_dnl_get_board_bcd_device_number(int gcnum);
 int g_dnl_board_usb_cable_connected(void);
 int g_dnl_register(const char *s);
 void g_dnl_unregister(void);
+bool g_dnl_is_registered(void);
+int acm_add(struct usb_configuration *c);
 void g_dnl_set_serialnumber(char *);
 void g_dnl_set_product(const char *s);
 void g_dnl_set_vendor_id(u16 id);

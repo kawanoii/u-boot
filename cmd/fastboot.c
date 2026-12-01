@@ -66,6 +66,7 @@ static int do_fastboot_usb(int argc, char *const argv[],
 	struct udevice *udc;
 	char *endp;
 	int ret;
+	bool registered_here;
 
 	if (!IS_ENABLED(CONFIG_USB_FUNCTION_FASTBOOT)) {
 		pr_err("Fastboot USB not enabled\n");
@@ -89,9 +90,12 @@ static int do_fastboot_usb(int argc, char *const argv[],
 	}
 
 	g_dnl_clear_detach();
-	ret = g_dnl_register("usb_dnl_fastboot");
-	if (ret)
-		return ret;
+	registered_here = !g_dnl_is_registered();
+	if (registered_here) {
+		ret = g_dnl_register("usb_dnl_fastboot");
+		if (ret)
+			return ret;
+	}
 
 	if (!g_dnl_board_usb_cable_connected()) {
 		puts("\rUSB cable not detected.\n" \
@@ -113,7 +117,8 @@ static int do_fastboot_usb(int argc, char *const argv[],
 
 exit:
 	udc_device_put(udc);
-	g_dnl_unregister();
+	if (registered_here)
+		g_dnl_unregister();
 	g_dnl_clear_detach();
 
 	return ret;

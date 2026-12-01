@@ -517,7 +517,7 @@ static void __acm_tx(struct f_acm *f_acm)
 	} while (1);
 }
 
-static int acm_add(struct usb_configuration *c)
+int acm_add(struct usb_configuration *c)
 {
 	struct f_acm *f_acm;
 	int status;
@@ -630,7 +630,7 @@ static int acm_stdio_start(struct stdio_dev *dev)
 
 	g_dnl_clear_detach();
 
-	ret = g_dnl_register("usb_serial_acm");
+	ret = g_dnl_register("usb_dnl_fastboot_acm");
 	if (ret)
 		return ret;
 
