@@ -38,6 +38,8 @@ int g_dnl_board_usb_cable_connected(void);
 int g_dnl_register(const char *s);
 void g_dnl_unregister(void);
 bool g_dnl_is_registered(void);
+void g_dnl_usb_diag_set(const char *name, const char *fmt, ...);
+const char *g_dnl_usb_diag_get(const char *name);
 int acm_add(struct usb_configuration *c);
 void g_dnl_set_serialnumber(char *);
 void g_dnl_set_product(const char *s);

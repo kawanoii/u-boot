@@ -6,8 +6,10 @@
  * Lukasz Majewski  <l.majewski@samsung.com>
  */
 
+#include <env.h>
 #include <log.h>
 #include <malloc.h>
+#include <stdarg.h>
 
 #include <mmc.h>
 #include <part.h>
@@ -21,6 +23,71 @@
 #include <vsprintf.h>
 
 #include <env_callback.h>
+
+/*
+ * Diagnostic values are kept in a fixed static table.  Some of these are
+ * written from USB completion and setup callbacks, where allocating or
+ * changing the U-Boot environment is not safe.  Fastboot reads the table
+ * through g_dnl_usb_diag_get(), e.g.:
+ *
+ *     fastboot getvar uboot_acm_bind
+ */
+#define G_DNL_USB_DIAG_MAX		24
+#define G_DNL_USB_DIAG_NAME_LEN		24
+#define G_DNL_USB_DIAG_VALUE_LEN	192
+
+struct g_dnl_usb_diag_entry {
+	char name[G_DNL_USB_DIAG_NAME_LEN];
+	char value[G_DNL_USB_DIAG_VALUE_LEN];
+};
+
+static struct g_dnl_usb_diag_entry g_dnl_usb_diag[G_DNL_USB_DIAG_MAX];
+
+void g_dnl_usb_diag_set(const char *name, const char *fmt, ...)
+{
+	struct g_dnl_usb_diag_entry *entry;
+	va_list ap;
+	size_t i;
+	int len;
+
+	if (!name || !fmt)
+		return;
+
+	for (i = 0; i < ARRAY_SIZE(g_dnl_usb_diag); i++) {
+		entry = &g_dnl_usb_diag[i];
+		if (!entry->name[0] || !strcmp(entry->name, name))
+			break;
+	}
+	if (i == ARRAY_SIZE(g_dnl_usb_diag))
+		return;
+
+	if (!entry->name[0]) {
+		len = snprintf(entry->name, sizeof(entry->name), "%s", name);
+		if (len < 0 || len >= sizeof(entry->name))
+			return;
+	}
+
+	va_start(ap, fmt);
+	vsnprintf(entry->value, sizeof(entry->value), fmt, ap);
+	va_end(ap);
+}
+
+const char *g_dnl_usb_diag_get(const char *name)
+{
+	size_t i;
+
+	if (!name)
+		return NULL;
+
+	for (i = 0; i < ARRAY_SIZE(g_dnl_usb_diag); i++) {
+		if (!g_dnl_usb_diag[i].name[0])
+			break;
+		if (!strcmp(g_dnl_usb_diag[i].name, name))
+			return g_dnl_usb_diag[i].value;
+	}
+
+	return NULL;
+}
 
 #include "composite.c"
 
@@ -139,9 +206,22 @@ static int g_dnl_do_config(struct usb_configuration *c)
 	debug("%s: configuration: 0x%p composite dev: 0x%p\n",
 	      __func__, c, c->cdev);
 
-	for (; callback != g_dnl_bind_callback_end(); callback++)
-		if (!strcmp(s, callback->usb_function_name))
-			return callback->fptr(c);
+	for (; callback != g_dnl_bind_callback_end(); callback++) {
+		if (!strcmp(s, callback->usb_function_name)) {
+			int ret;
+
+			g_dnl_usb_diag_set("callback",
+					   "driver=%s callback=%s phase=enter",
+					   s, callback->usb_function_name);
+			ret = callback->fptr(c);
+			g_dnl_usb_diag_set("callback",
+					   "driver=%s callback=%s ret=%d",
+					   s, callback->usb_function_name, ret);
+			return ret;
+		}
+	}
+	g_dnl_usb_diag_set("callback", "driver=%s callback=none ret=%d",
+			   s, -ENODEV);
 	return -ENODEV;
 }
 
@@ -250,6 +330,10 @@ static int g_dnl_bind(struct usb_composite_dev *cdev)
 	int gcnum;
 
 	debug("%s: gadget: 0x%p cdev: 0x%p\n", __func__, gadget, cdev);
+	g_dnl_usb_diag_set("device", "gadget=%s speed=%d vid=%04x pid=%04x",
+			   gadget->name, gadget->speed,
+			   le16_to_cpu(device_desc.idVendor),
+			   le16_to_cpu(device_desc.idProduct));
 
 	id = usb_string_id(cdev);
 
@@ -293,6 +377,8 @@ static int g_dnl_bind(struct usb_composite_dev *cdev)
 	debug("%s: calling usb_gadget_connect for "
 			"controller '%s'\n", __func__, gadget->name);
 	usb_gadget_connect(gadget);
+	g_dnl_usb_diag_set("device", "gadget=%s speed=%d connected=1",
+			   gadget->name, gadget->speed);
 
 	return 0;
 
@@ -320,18 +406,27 @@ int g_dnl_register(const char *name)
 {
 	int ret;
 
-	if (g_dnl_registered)
-		return -EBUSY;
+	if (g_dnl_registered) {
+		ret = -EBUSY;
+		g_dnl_usb_diag_set("register",
+				   "name=%s ret=%d already_registered=1",
+				   name, ret);
+		return ret;
+	}
 
 	debug("%s: g_dnl_driver.name = %s\n", __func__, name);
 	g_dnl_driver.name = name;
+	g_dnl_usb_diag_set("register", "name=%s phase=enter", name);
 
 	ret = usb_composite_register(&g_dnl_driver);
 	if (ret) {
 		printf("%s: failed!, error: %d\n", __func__, ret);
+		g_dnl_usb_diag_set("register", "name=%s phase=done ret=%d",
+				   name, ret);
 		return ret;
 	}
 	g_dnl_registered = true;
+	g_dnl_usb_diag_set("register", "name=%s phase=done ret=0", name);
 	return 0;
 }
 

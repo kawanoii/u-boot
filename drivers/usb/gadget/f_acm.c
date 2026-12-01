@@ -212,9 +212,13 @@ static int acm_bind(struct usb_configuration *c, struct usb_function *f)
 	struct usb_ep *ep;
 	int id;
 
+	g_dnl_usb_diag_set("acm_bind", "phase=enter");
 	id = usb_interface_id(c, f);
-	if (id < 0)
+	if (id < 0) {
+		g_dnl_usb_diag_set("acm_bind",
+				   "phase=ctrl_interface ret=%d", id);
 		return id;
+	}
 
 	acm_iad_descriptor.bFirstInterface = id;
 	acm_control_intf_desc.bInterfaceNumber = id;
@@ -223,8 +227,11 @@ static int acm_bind(struct usb_configuration *c, struct usb_function *f)
 	f_acm->ctrl_id = id;
 
 	id = usb_interface_id(c, f);
-	if (id < 0)
+	if (id < 0) {
+		g_dnl_usb_diag_set("acm_bind",
+				   "phase=data_interface ret=%d", id);
 		return id;
+	}
 
 	acm_data_intf_desc.bInterfaceNumber = id;
 	acm_union_desc.bSlaveInterface0 = id;
@@ -234,22 +241,28 @@ static int acm_bind(struct usb_configuration *c, struct usb_function *f)
 
 	/* allocate instance-specific endpoints */
 	ep = usb_ep_autoconfig(gadget, &acm_fs_in_desc);
-	if (!ep)
+	if (!ep) {
+		g_dnl_usb_diag_set("acm_bind", "phase=ep_in ret=%d", -ENODEV);
 		return -ENODEV;
+	}
 
 	f_acm->ep_in = ep;
 	ep->driver_data = c->cdev; /* claim */
 
 	ep = usb_ep_autoconfig(gadget, &acm_fs_out_desc);
-	if (!ep)
+	if (!ep) {
+		g_dnl_usb_diag_set("acm_bind", "phase=ep_out ret=%d", -ENODEV);
 		return -ENODEV;
+	}
 
 	f_acm->ep_out = ep;
 	ep->driver_data = c->cdev; /* claim */
 
 	ep = usb_ep_autoconfig(gadget, &acm_fs_notify_desc);
-	if (!ep)
+	if (!ep) {
+		g_dnl_usb_diag_set("acm_bind", "phase=ep_notify ret=%d", -ENODEV);
 		return -ENODEV;
+	}
 
 	f_acm->ep_notify = ep;
 	ep->driver_data = c->cdev; /* claim */
@@ -261,6 +274,12 @@ static int acm_bind(struct usb_configuration *c, struct usb_function *f)
 		acm_hs_notify_desc.bEndpointAddress = acm_fs_notify_desc.bEndpointAddress;
 	}
 
+	g_dnl_usb_diag_set("acm_bind",
+			   "ctrl=%d data=%d in=%s@%02x out=%s@%02x notify=%s@%02x ret=0",
+			   f_acm->ctrl_id, f_acm->data_id,
+			   f_acm->ep_in->name, acm_fs_in_desc.bEndpointAddress,
+			   f_acm->ep_out->name, acm_fs_out_desc.bEndpointAddress,
+			   f_acm->ep_notify->name, acm_fs_notify_desc.bEndpointAddress);
 	return 0;
 }
 
@@ -294,6 +313,8 @@ static void acm_rx_complete(struct usb_ep *ep, struct usb_request *req)
 	struct f_acm *f_acm = req->context;
 
 	buf_push(&f_acm->rx_buf, req->buf, req->actual);
+	g_dnl_usb_diag_set("acm_rx", "actual=%u status=%d",
+			   req->actual, req->status);
 
 	/* Queue RX req again */
 	req->actual = 0;
@@ -335,6 +356,8 @@ static int acm_start_data(struct f_acm *f_acm, struct usb_gadget *gadget)
 		return ret;
 
 	f_acm->req_in = acm_start_ep(f_acm->ep_in, acm_tx_complete, f_acm);
+	if (!f_acm->req_in)
+		return -ENOMEM;
 
 	/* EP OUT */
 	d = ep_desc(gadget, &acm_hs_out_desc, &acm_fs_out_desc);
@@ -343,6 +366,8 @@ static int acm_start_data(struct f_acm *f_acm, struct usb_gadget *gadget)
 		return ret;
 
 	f_acm->req_out = acm_start_ep(f_acm->ep_out, acm_rx_complete, f_acm);
+	if (!f_acm->req_out)
+		return -ENOMEM;
 
 	/* Start OUT transfer (EP OUT) */
 	ret = usb_ep_queue(f_acm->ep_out, f_acm->req_out, 0);
@@ -356,12 +381,17 @@ static int acm_start_ctrl(struct f_acm *f_acm, struct usb_gadget *gadget)
 {
 	const struct usb_endpoint_descriptor *d;
 
+	int ret;
+
 	usb_ep_disable(f_acm->ep_notify);
 
 	d = ep_desc(gadget, &acm_hs_notify_desc, &acm_fs_notify_desc);
-	usb_ep_enable(f_acm->ep_notify, d);
+	ret = usb_ep_enable(f_acm->ep_notify, d);
+	if (ret)
+		return ret;
 
-	acm_start_ep(f_acm->ep_notify, acm_notify_complete, f_acm);
+	if (!acm_start_ep(f_acm->ep_notify, acm_notify_complete, f_acm))
+		return -ENOMEM;
 
 	return 0;
 }
@@ -370,17 +400,23 @@ static int acm_set_alt(struct usb_function *f, unsigned int intf, unsigned int a
 {
 	struct usb_gadget *gadget = f->config->cdev->gadget;
 	struct f_acm *f_acm = func_to_acm(f);
+	int ret;
 
 	if (intf == f_acm->ctrl_id) {
-		return acm_start_ctrl(f_acm, gadget);
+		ret = acm_start_ctrl(f_acm, gadget);
 	} else if (intf == f_acm->data_id) {
-		acm_start_data(f_acm, gadget);
-		f_acm->connected = true;
-		f_acm->tx_on = true;
-		return 0;
+		ret = acm_start_data(f_acm, gadget);
+		if (!ret) {
+			f_acm->connected = true;
+			f_acm->tx_on = true;
+		}
+	} else {
+		ret = -EINVAL;
 	}
 
-	return -EINVAL;
+	g_dnl_usb_diag_set("acm_set_alt", "intf=%u alt=%u ctrl=%d data=%d ret=%d",
+			   intf, alt, f_acm->ctrl_id, f_acm->data_id, ret);
+	return ret;
 }
 
 static int acm_setup(struct usb_function *f, const struct usb_ctrlrequest *ctrl)
@@ -392,6 +428,11 @@ static int acm_setup(struct usb_function *f, const struct usb_ctrlrequest *ctrl)
 	u16 w_length = le16_to_cpu(ctrl->wLength);
 	struct f_acm *f_acm = func_to_acm(f);
 	int value = -1;
+
+	g_dnl_usb_diag_set("acm_setup",
+			   "type=%02x req=%02x value=%04x index=%04x len=%u",
+			   ctrl->bRequestType, ctrl->bRequest,
+			   w_value, w_index, w_length);
 
 	switch ((ctrl->bRequestType << 8) | ctrl->bRequest) {
 	case ((USB_DIR_OUT | USB_TYPE_CLASS | USB_RECIP_INTERFACE) << 8)
@@ -522,9 +563,12 @@ int acm_add(struct usb_configuration *c)
 	struct f_acm *f_acm;
 	int status;
 
+	g_dnl_usb_diag_set("acm_add", "phase=enter");
 	f_acm = calloc(1, sizeof(*f_acm));
-	if (!f_acm)
+	if (!f_acm) {
+		g_dnl_usb_diag_set("acm_add", "phase=alloc ret=%d", -ENOMEM);
 		return -ENOMEM;
+	}
 
 	f_acm->usb_function.name = "f_acm";
 	f_acm->usb_function.bind = acm_bind;
@@ -537,11 +581,16 @@ int acm_add(struct usb_configuration *c)
 	f_acm->usb_function.setup = acm_setup;
 
 	status = udc_device_get_by_index(0, &f_acm->udc);
-	if (status)
+	if (status) {
+		g_dnl_usb_diag_set("acm_add", "phase=udc ret=%d", status);
+		free(f_acm);
 		return status;
+	}
 
 	status = usb_add_function(c, &f_acm->usb_function);
 	if (status) {
+		g_dnl_usb_diag_set("acm_add", "phase=add_function ret=%d",
+				   status);
 		free(f_acm);
 		return status;
 	}
@@ -552,6 +601,8 @@ int acm_add(struct usb_configuration *c)
 	if (!default_acm_function)
 		default_acm_function = f_acm;
 
+	g_dnl_usb_diag_set("acm_add", "phase=done ret=%d default=%d",
+			   status, default_acm_function == f_acm);
 	return status;
 }
 
@@ -619,9 +670,11 @@ static int acm_stdio_start(struct stdio_dev *dev)
 	int ret;
 
 	if (dev->priv) { /* function already exist */
+		g_dnl_usb_diag_set("acm_stdio", "phase=start already=1 ret=0");
 		return 0;
 	}
 
+	g_dnl_usb_diag_set("acm_stdio", "phase=start already=0");
 	ret = udc_device_get_by_index(0, &udc);
 	if (ret) {
 		pr_err("USB init failed: %d\n", ret);
@@ -631,16 +684,22 @@ static int acm_stdio_start(struct stdio_dev *dev)
 	g_dnl_clear_detach();
 
 	ret = g_dnl_register("usb_dnl_fastboot_acm");
-	if (ret)
+	if (ret) {
+		g_dnl_usb_diag_set("acm_stdio",
+				   "phase=register ret=%d", ret);
 		return ret;
+	}
 
 	if (!default_acm_function) {
+		g_dnl_usb_diag_set("acm_stdio",
+				   "phase=default ret=%d", -ENODEV);
 		g_dnl_unregister();
 		g_dnl_clear_detach();
 		return -ENODEV;
 	}
 
 	dev->priv = default_acm_function;
+	g_dnl_usb_diag_set("acm_stdio", "phase=done ret=0");
 
 	/*
 	 * Keep the gadget registered without waiting for a host.  A host can
@@ -653,6 +712,7 @@ static int acm_stdio_start(struct stdio_dev *dev)
 
 static int acm_stdio_stop(struct stdio_dev *dev)
 {
+	g_dnl_usb_diag_set("acm_stdio", "phase=stop");
 	g_dnl_unregister();
 	g_dnl_clear_detach();
 	dev->priv = NULL;

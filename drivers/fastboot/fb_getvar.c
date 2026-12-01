@@ -5,6 +5,9 @@
 
 #include <env.h>
 #include <fastboot.h>
+#if CONFIG_IS_ENABLED(USB_GADGET_DOWNLOAD)
+#include <g_dnl.h>
+#endif
 #include <fastboot-internal.h>
 #include <fb_mmc.h>
 #include <fb_nand.h>
@@ -319,6 +322,13 @@ void fastboot_getvar(char *cmd_parameter, char *response)
 		char envstr[FASTBOOT_RESPONSE_LEN];
 		const char *s;
 
+#if CONFIG_IS_ENABLED(USB_GADGET_DOWNLOAD)
+		s = g_dnl_usb_diag_get(cmd_parameter);
+		if (s) {
+			fastboot_response("OKAY", response, "%s", s);
+			return;
+		}
+#endif
 		snprintf(envstr, sizeof(envstr) - 1,
 			 FASTBOOT_ENV_PREFIX "%s", cmd_parameter);
 		s = env_get(envstr);

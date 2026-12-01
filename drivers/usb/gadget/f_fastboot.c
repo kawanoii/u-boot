@@ -210,10 +210,14 @@ static int fastboot_bind(struct usb_configuration *c, struct usb_function *f)
 	struct f_fastboot *f_fb = func_to_fastboot(f);
 	const char *s;
 
+	g_dnl_usb_diag_set("fastboot_bind", "phase=enter");
 	/* DYNAMIC interface numbers assignments */
 	id = usb_interface_id(c, f);
-	if (id < 0)
+	if (id < 0) {
+		g_dnl_usb_diag_set("fastboot_bind",
+				   "phase=interface ret=%d", id);
 		return id;
+	}
 	interface_desc.bInterfaceNumber = id;
 
 	/* Enable OS and Extended Properties Feature Descriptor */
@@ -230,19 +234,28 @@ static int fastboot_bind(struct usb_configuration *c, struct usb_function *f)
 	list_add_tail(&fb_ext_prop.entry, &fb_os_desc.ext_prop);
 
 	id = usb_string_id(c->cdev);
-	if (id < 0)
+	if (id < 0) {
+		g_dnl_usb_diag_set("fastboot_bind",
+				   "phase=string ret=%d", id);
 		return id;
+	}
 	fastboot_string_defs[0].id = id;
 	interface_desc.iInterface = id;
 
 	f_fb->in_ep = usb_ep_autoconfig(gadget, &fs_ep_in);
-	if (!f_fb->in_ep)
+	if (!f_fb->in_ep) {
+		g_dnl_usb_diag_set("fastboot_bind",
+				   "phase=ep_in ret=%d", -ENODEV);
 		return -ENODEV;
+	}
 	f_fb->in_ep->driver_data = c->cdev;
 
 	f_fb->out_ep = usb_ep_autoconfig(gadget, &fs_ep_out);
-	if (!f_fb->out_ep)
+	if (!f_fb->out_ep) {
+		g_dnl_usb_diag_set("fastboot_bind",
+				   "phase=ep_out ret=%d", -ENODEV);
 		return -ENODEV;
+	}
 	f_fb->out_ep->driver_data = c->cdev;
 
 	f->descriptors = fb_fs_function;
@@ -265,6 +278,11 @@ static int fastboot_bind(struct usb_configuration *c, struct usb_function *f)
 	if (s)
 		g_dnl_set_serialnumber((char *)s);
 
+	g_dnl_usb_diag_set("fastboot_bind",
+			   "intf=%d in=%s@%02x out=%s@%02x ret=0",
+			   interface_desc.bInterfaceNumber,
+			   f_fb->in_ep->name, fs_ep_in.bEndpointAddress,
+			   f_fb->out_ep->name, fs_ep_out.bEndpointAddress);
 	return 0;
 }
 
@@ -371,11 +389,15 @@ static int fastboot_add(struct usb_configuration *c)
 	int status;
 
 	debug("%s: cdev: 0x%p\n", __func__, c->cdev);
+	g_dnl_usb_diag_set("fastboot_add", "phase=enter");
 
 	if (!f_fb) {
 		f_fb = memalign(CONFIG_SYS_CACHELINE_SIZE, sizeof(*f_fb));
-		if (!f_fb)
+		if (!f_fb) {
+			g_dnl_usb_diag_set("fastboot_add",
+					   "phase=alloc ret=%d", -ENOMEM);
 			return -ENOMEM;
+		}
 
 		fastboot_func = f_fb;
 		memset(f_fb, 0, sizeof(*f_fb));
@@ -393,6 +415,7 @@ static int fastboot_add(struct usb_configuration *c)
 		free(f_fb);
 		fastboot_func = NULL;
 	}
+	g_dnl_usb_diag_set("fastboot_add", "phase=done ret=%d", status);
 
 	return status;
 }
@@ -407,11 +430,15 @@ static int fastboot_acm_add(struct usb_configuration *c)
 {
 	int ret;
 
+	g_dnl_usb_diag_set("composite_add", "phase=enter");
 	ret = fastboot_add(c);
+	g_dnl_usb_diag_set("composite_add", "phase=fastboot ret=%d", ret);
 	if (ret)
 		return ret;
 
-	return acm_add(c);
+	ret = acm_add(c);
+	g_dnl_usb_diag_set("composite_add", "phase=acm ret=%d", ret);
+	return ret;
 }
 DECLARE_GADGET_BIND_CALLBACK(usb_dnl_fastboot_acm, fastboot_acm_add);
 

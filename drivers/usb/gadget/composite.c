@@ -95,6 +95,8 @@ done:
 	if (value)
 		debug("adding '%s'/%p --> %d\n",
 				function->name, function, value);
+	g_dnl_usb_diag_set("usb_add_function", "func=%s ret=%d",
+			   function->name, value);
 	return value;
 }
 
@@ -374,8 +376,8 @@ static int set_config(struct usb_composite_dev *cdev,
 	struct usb_endpoint_descriptor *ep;
 	struct usb_configuration *c = NULL;
 	int                     addr;
-	int			tmp;
-	struct usb_function	*f;
+	int			tmp = -1;
+	struct usb_function	*f = NULL;
 
 	if (cdev->config)
 		reset_config(cdev);
@@ -461,6 +463,10 @@ static int set_config(struct usb_composite_dev *cdev,
 	/* when we return, be sure our power usage is valid */
 	power = c->bMaxPower ? (2 * c->bMaxPower) : CONFIG_USB_GADGET_VBUS_DRAW;
 done:
+	g_dnl_usb_diag_set("set_config",
+			   "speed=%d cfg=%u last_intf=%d func=%s result=%d",
+			   gadget->speed, number, tmp,
+			   f ? f->name : "none", result);
 	usb_gadget_vbus_draw(gadget, power);
 	return result;
 }
@@ -524,12 +530,21 @@ int usb_add_config(struct usb_composite_dev *cdev,
 				: "");
 
 		for (i = 0; i < MAX_CONFIG_INTERFACES; i++) {
+			char diag_name[16];
+
 			f = config->interface[i];
 			if (!f)
 				continue;
 			debug("%s: interface %d = %s/%p\n",
 			      __func__, i, f->name, f);
+			snprintf(diag_name, sizeof(diag_name), "intf%u", i);
+			g_dnl_usb_diag_set(diag_name, "%s", f->name);
 		}
+		g_dnl_usb_diag_set("config",
+				   "ret=%d interfaces=%u full=%d high=%d super=%d",
+				   status, config->next_interface_id,
+				   config->fullspeed, config->highspeed,
+				   config->superspeed);
 	}
 
 	/*
@@ -1137,6 +1152,9 @@ composite_setup(struct usb_gadget *gadget, const struct usb_ctrlrequest *ctrl)
 		if (w_value && !f->set_alt)
 			break;
 		value = f->set_alt(f, w_index, w_value);
+		g_dnl_usb_diag_set("set_interface",
+				   "intf=%u alt=%u func=%s ret=%d",
+				   w_index, w_value, f->name, value);
 		break;
 	case USB_REQ_GET_INTERFACE:
 		if (ctrl->bRequestType != (USB_DIR_IN|USB_RECIP_INTERFACE))
@@ -1423,6 +1441,12 @@ static int composite_bind(struct usb_gadget *gadget)
 	}
 
 	debug("%s: ready\n", composite->name);
+	g_dnl_usb_diag_set("composite",
+			   "driver=%s speed=%d vid=%04x pid=%04x os=%d",
+			   composite->name, gadget->speed,
+			   le16_to_cpu(cdev->desc.idVendor),
+			   le16_to_cpu(cdev->desc.idProduct),
+			   cdev->use_os_string);
 	return 0;
 
 fail:
